@@ -1,0 +1,79 @@
+{
+  "expo": {
+    "name": "webOS Dev",
+    "slug": "webos-dev",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "scheme": "webosdev",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#07090F",
+    "ios": {
+      "bundleIdentifier": "com.za7ef.webosdev",
+      "buildNumber": "1",
+      "supportsTablet": true,
+      "icon": "./assets/icon.png",
+      "infoPlist": {
+        "CFBundleDisplayName": "webOS Dev",
+        "CFBundleDevelopmentRegion": "ar",
+        "CFBundleAllowMixedLocalizations": true,
+        "NSLocalNetworkUsageDescription": "يحتاج التطبيق الوصول للشبكة المحلية عشان يتصل بتلفزيون LG ويتحكم فيه ويثبّت عليه التطبيقات.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "LSSupportsOpeningDocumentsInPlace": false,
+        "UIFileSharingEnabled": false,
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "webOS App Package",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": [
+              "com.za7ef.webosdev.ipk"
+            ]
+          },
+          {
+            "CFBundleTypeName": "Any File",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": [
+              "public.data"
+            ]
+          }
+        ],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "com.za7ef.webosdev.ipk",
+            "UTTypeDescription": "webOS App Package",
+            "UTTypeConformsTo": [
+              "public.data",
+              "public.archive"
+            ],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": [
+                "ipk"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#07090F",
+          "image": "./assets/splash.png",
+          "imageWidth": 120
+        }
+      ],
+      "./plugins/withNoPushEntitlement"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}

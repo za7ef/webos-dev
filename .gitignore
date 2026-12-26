@@ -1,0 +1,12 @@
+node_modules/
+ios/
+android/
+build/
+Payload/
+*.ipa
+.expo/
+modules/webos-ssh/ios/Webosdev.xcframework/
+.env*
+*.pem
+*.key
+webos_rsa

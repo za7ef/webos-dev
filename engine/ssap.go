@@ -1,0 +1,298 @@
+package webosdev
+
+// LG "SSAP" remote control over the TV's WebSocket (port 3001 wss, or 3000 ws on older TVs).
+// Works without Developer Mode. The first connection shows a pairing prompt on the TV; the
+// returned client-key skips it next time.
+
+import (
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+const registerJSON = `{"forcePairing": false, "manifest": {"appVersion": "1.1", "manifestVersion": 1, "permissions": ["LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CLOSE", "TEST_OPEN", "TEST_PROTECTED", "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_INPUT_JOYSTICK", "CONTROL_INPUT_MEDIA_RECORDING", "CONTROL_INPUT_MEDIA_PLAYBACK", "CONTROL_INPUT_TV", "CONTROL_POWER", "READ_APP_STATUS", "READ_CURRENT_CHANNEL", "READ_INPUT_DEVICE_LIST", "READ_NETWORK_STATE", "READ_RUNNING_APPS", "READ_TV_CHANNEL_LIST", "WRITE_NOTIFICATION_TOAST", "READ_POWER_STATE", "READ_COUNTRY_INFO", "READ_SETTINGS", "CONTROL_TV_SCREEN", "CONTROL_TV_STANBY", "CONTROL_FAVORITE_GROUP", "CONTROL_USER_INFO", "CHECK_BLUETOOTH_DEVICE", "CONTROL_BLUETOOTH", "CONTROL_TIMER_INFO", "STB_INTERNAL_CONNECTION", "CONTROL_RECORDING", "READ_RECORDING_STATE", "WRITE_RECORDING_LIST", "READ_RECORDING_LIST", "READ_RECORDING_SCHEDULE", "WRITE_RECORDING_SCHEDULE", "READ_STORAGE_DEVICE_LIST", "READ_TV_PROGRAM_INFO", "CONTROL_BOX_CHANNEL", "READ_TV_ACR_AUTH_TOKEN", "READ_TV_CONTENT_STATE", "READ_TV_CURRENT_TIME", "ADD_LAUNCHER_CHANNEL", "SET_CHANNEL_SKIP", "RELEASE_CHANNEL_SKIP", "CONTROL_CHANNEL_BLOCK", "DELETE_SELECT_CHANNEL", "CONTROL_CHANNEL_GROUP", "SCAN_TV_CHANNELS", "CONTROL_TV_POWER", "CONTROL_WOL"], "signatures": [{"signature": "eyJhbGdvcml0aG0iOiJSU0EtU0hBMjU2Iiwia2V5SWQiOiJ0ZXN0LXNpZ25pbmctY2VydCIsInNpZ25hdHVyZVZlcnNpb24iOjF9.hrVRgjCwXVvE2OOSpDZ58hR+59aFNwYDyjQgKk3auukd7pcegmE2CzPCa0bJ0ZsRAcKkCTJrWo5iDzNhMBWRyaMOv5zWSrthlf7G128qvIlpMT0YNY+n/FaOHE73uLrS/g7swl3/qH/BGFG2Hu4RlL48eb3lLKqTt2xKHdCs6Cd4RMfJPYnzgvI4BNrFUKsjkcu+WD4OO2A27Pq1n50cMchmcaXadJhGrOqH5YmHdOCj5NSHzJYrsW0HPlpuAx/ECMeIZYDh6RMqaFM2DXzdKX9NmmyqzJ3o/0lkk/N97gfVRLW5hA29yeAwaCViZNCP8iC9aO0q9fQojoa7NQnAtw==", "signatureVersion": 1}], "signed": {"appId": "com.lge.test", "created": "20140509", "localizedAppNames": {"": "LG Remote App", "ko-KR": "리모컨 앱", "zxx-XX": "ЛГ Rэмotэ AПП"}, "localizedVendorNames": {"": "LG Electronics"}, "permissions": ["TEST_SECURE", "CONTROL_INPUT_TEXT", "CONTROL_MOUSE_AND_KEYBOARD", "READ_INSTALLED_APPS", "READ_LGE_SDX", "READ_NOTIFICATIONS", "SEARCH", "WRITE_SETTINGS", "WRITE_NOTIFICATION_ALERT", "CONTROL_POWER", "READ_CURRENT_CHANNEL", "READ_RUNNING_APPS", "READ_UPDATE_INFO", "UPDATE_FROM_REMOTE_APP", "READ_LGE_TV_INPUT_EVENTS", "READ_TV_CURRENT_TIME"], "serial": "2f930e2d2cfe083771f68e4fe7bb07", "vendorId": "com.lge"}}, "pairingType": "PROMPT"}`
+
+var wssPort, wsPort = "3001", "3000" // fixed by LG; variables only for tests
+
+type ssapConn struct {
+	mu      sync.Mutex // writes
+	ws      *websocket.Conn
+	secure  bool
+	host    string
+	nextID  int
+	waiters map[string]chan map[string]any
+	wmu     sync.Mutex
+	ptrMu   sync.Mutex
+	ptr     *websocket.Conn
+	closed  bool
+}
+
+var (
+	ssapMu    sync.Mutex
+	ssapConns = map[string]*ssapConn{}
+)
+
+func dialer() *websocket.Dialer {
+	return &websocket.Dialer{
+		HandshakeTimeout: 6 * time.Second,
+		// The TV uses a self-signed certificate; this only ever talks to the user's own TV on the LAN.
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}
+}
+
+func (c *ssapConn) send(v any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ws.SetWriteDeadline(time.Now().Add(8 * time.Second))
+	return c.ws.WriteJSON(v)
+}
+
+func (c *ssapConn) waiter(id string) chan map[string]any {
+	ch := make(chan map[string]any, 4)
+	c.wmu.Lock()
+	c.waiters[id] = ch
+	c.wmu.Unlock()
+	return ch
+}
+
+func (c *ssapConn) drop(id string) {
+	c.wmu.Lock()
+	delete(c.waiters, id)
+	c.wmu.Unlock()
+}
+
+func (c *ssapConn) readLoop() {
+	for {
+		_, b, err := c.ws.ReadMessage()
+		if err != nil {
+			c.wmu.Lock()
+			c.closed = true
+			for _, ch := range c.waiters {
+				close(ch)
+			}
+			c.waiters = map[string]chan map[string]any{}
+			c.wmu.Unlock()
+			return
+		}
+		var m map[string]any
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		id, _ := m["id"].(string)
+		c.wmu.Lock()
+		ch := c.waiters[id]
+		c.wmu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- m:
+			default:
+			}
+		}
+	}
+}
+
+// SsapConnect connects and registers. clientKey "" asks the TV to show the pairing prompt
+// (waits up to timeoutSec for the user to accept). Returns the client-key to store.
+func SsapConnect(id, host, clientKey string, timeoutSec int) (string, error) {
+	if timeoutSec <= 0 {
+		timeoutSec = 60
+	}
+	var ws *websocket.Conn
+	var secure bool
+	var lastErr error
+	for _, u := range []string{"wss://" + net.JoinHostPort(host, wssPort), "ws://" + net.JoinHostPort(host, wsPort)} {
+		w, _, err := dialer().Dial(u, nil)
+		if err == nil {
+			ws, secure = w, strings.HasPrefix(u, "wss")
+			break
+		}
+		lastErr = err
+	}
+	if ws == nil {
+		return "", fmt.Errorf("REMOTE_UNREACHABLE: %v", lastErr)
+	}
+	c := &ssapConn{ws: ws, secure: secure, host: host, waiters: map[string]chan map[string]any{}}
+	go c.readLoop()
+
+	var payload map[string]any
+	json.Unmarshal([]byte(registerJSON), &payload)
+	if clientKey != "" {
+		payload["client-key"] = clientKey
+	}
+	ch := c.waiter("reg0")
+	if err := c.send(map[string]any{"type": "register", "id": "reg0", "payload": payload}); err != nil {
+		ws.Close()
+		return "", fmt.Errorf("REMOTE_UNREACHABLE: %v", err)
+	}
+	deadline := time.After(time.Duration(timeoutSec) * time.Second)
+	for {
+		select {
+		case m, ok := <-ch:
+			if !ok {
+				return "", errors.New("REMOTE_CLOSED")
+			}
+			switch m["type"] {
+			case "registered":
+				p, _ := m["payload"].(map[string]any)
+				key, _ := p["client-key"].(string)
+				c.drop("reg0")
+				ssapMu.Lock()
+				if old := ssapConns[id]; old != nil {
+					old.close()
+				}
+				ssapConns[id] = c
+				ssapMu.Unlock()
+				if key == "" {
+					key = clientKey
+				}
+				return key, nil
+			case "error":
+				ws.Close()
+				e, _ := m["error"].(string)
+				if strings.Contains(strings.ToLower(e), "cancel") || strings.Contains(strings.ToLower(e), "reject") {
+					return "", errors.New("PAIRING_REJECTED: " + e)
+				}
+				return "", errors.New("REMOTE_ERROR: " + e)
+			}
+			// "response" with pairingType PROMPT: the TV is showing the prompt, keep waiting
+		case <-deadline:
+			ws.Close()
+			return "", errors.New("PAIRING_TIMEOUT")
+		}
+	}
+}
+
+func (c *ssapConn) close() {
+	c.ptrMu.Lock()
+	if c.ptr != nil {
+		c.ptr.Close()
+		c.ptr = nil
+	}
+	c.ptrMu.Unlock()
+	c.ws.Close()
+}
+
+func getSsap(id string) (*ssapConn, error) {
+	ssapMu.Lock()
+	c := ssapConns[id]
+	ssapMu.Unlock()
+	if c == nil {
+		return nil, errors.New("REMOTE_NOT_CONNECTED")
+	}
+	c.wmu.Lock()
+	closed := c.closed
+	c.wmu.Unlock()
+	if closed {
+		return nil, errors.New("REMOTE_NOT_CONNECTED")
+	}
+	return c, nil
+}
+
+// SsapRequest sends one SSAP request (uri like "ssap://audio/volumeUp") and returns the reply JSON.
+func SsapRequest(id, uri, payloadJSON string, timeoutSec int) (string, error) {
+	c, err := getSsap(id)
+	if err != nil {
+		return "", err
+	}
+	if timeoutSec <= 0 {
+		timeoutSec = 10
+	}
+	var payload any = map[string]any{}
+	if payloadJSON != "" {
+		if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
+			return "", fmt.Errorf("BAD_PAYLOAD: %v", err)
+		}
+	}
+	c.wmu.Lock()
+	c.nextID++
+	rid := fmt.Sprintf("r%d", c.nextID)
+	c.wmu.Unlock()
+	ch := c.waiter(rid)
+	defer c.drop(rid)
+	if err := c.send(map[string]any{"type": "request", "id": rid, "uri": uri, "payload": payload}); err != nil {
+		return "", fmt.Errorf("REMOTE_CLOSED: %v", err)
+	}
+	select {
+	case m, ok := <-ch:
+		if !ok {
+			return "", errors.New("REMOTE_CLOSED")
+		}
+		if m["type"] == "error" {
+			e, _ := m["error"].(string)
+			return "", errors.New("REMOTE_ERROR: " + e)
+		}
+		b, _ := json.Marshal(m["payload"])
+		return string(b), nil
+	case <-time.After(time.Duration(timeoutSec) * time.Second):
+		return "", errors.New("TIMEOUT")
+	}
+}
+
+// SsapPointer sends one message on the pointer input socket (buttons, move, click, scroll), e.g.
+// "type:button\nname:UP\n\n" or "type:move\ndx:4\ndy:-2\ndown:0\n\n". The socket is opened on first use.
+func SsapPointer(id, msg string) error {
+	c, err := getSsap(id)
+	if err != nil {
+		return err
+	}
+	c.ptrMu.Lock()
+	defer c.ptrMu.Unlock()
+	for attempt := 0; attempt < 2; attempt++ {
+		if c.ptr == nil {
+			r, err := SsapRequest(id, "ssap://com.webos.service.networkinput/getPointerInputSocket", "{}", 8)
+			if err != nil {
+				return err
+			}
+			var p struct {
+				SocketPath string `json:"socketPath"`
+			}
+			json.Unmarshal([]byte(r), &p)
+			if p.SocketPath == "" {
+				return errors.New("POINTER_UNAVAILABLE")
+			}
+			w, _, err := dialer().Dial(p.SocketPath, nil)
+			if err != nil {
+				return fmt.Errorf("POINTER_UNAVAILABLE: %v", err)
+			}
+			c.ptr = w
+			go func(w *websocket.Conn) { // drain; the TV rarely sends anything here
+				for {
+					if _, _, err := w.ReadMessage(); err != nil {
+						return
+					}
+				}
+			}(w)
+		}
+		c.ptr.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if err := c.ptr.WriteMessage(websocket.TextMessage, []byte(msg)); err == nil {
+			return nil
+		}
+		c.ptr.Close()
+		c.ptr = nil
+	}
+	return errors.New("POINTER_FAILED")
+}
+
+// SsapDisconnect closes the remote session for id.
+func SsapDisconnect(id string) {
+	ssapMu.Lock()
+	c := ssapConns[id]
+	delete(ssapConns, id)
+	ssapMu.Unlock()
+	if c != nil {
+		c.close()
+	}
+}
+
+// SsapConnected reports whether the remote session for id is open.
+func SsapConnected(id string) bool {
+	_, err := getSsap(id)
+	return err == nil
+}
