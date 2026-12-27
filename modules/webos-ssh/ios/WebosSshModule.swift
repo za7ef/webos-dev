@@ -94,9 +94,9 @@ public class WebosSshModule: Module {
     AsyncFunction("disconnect") { (id: String) in WebosdevDisconnect(id) }.runOnQueue(q)
     Function("isConnected") { (id: String) -> Bool in WebosdevIsConnected(id) }
     // Remote (LG SSAP WebSocket, no Developer Mode needed)
-    AsyncFunction("ssapConnect") { (id: String, host: String, clientKey: String, timeoutSec: Int) throws -> String in
+    AsyncFunction("ssapConnect") { (id: String, host: String, clientKey: String, pairingType: String, timeoutSec: Int) throws -> String in
       var err: NSError?
-      let r = WebosdevSsapConnect(id, host, clientKey, timeoutSec, &err)
+      let r = WebosdevSsapConnect(id, host, clientKey, pairingType, timeoutSec, &err)
       if let err = err { throw err }
       return (r as String?) ?? ""
     }.runOnQueue(q)
@@ -114,6 +114,13 @@ public class WebosSshModule: Module {
       if let err = err { throw err }
       return ok
     }.runOnQueue(ptrQ)
+
+    AsyncFunction("ssapSendPin") { (id: String, pin: String) throws -> Bool in
+      var err: NSError?
+      let ok = WebosdevSsapSendPin(id, pin, &err)
+      if let err = err { throw err }
+      return ok
+    }.runOnQueue(q)
 
     AsyncFunction("ssapDisconnect") { (id: String) in WebosdevSsapDisconnect(id) }.runOnQueue(q)
     AsyncFunction("wake") { (mac: String, host: String) throws -> Int in

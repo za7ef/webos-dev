@@ -98,31 +98,51 @@ func (c *ssapConn) readLoop() {
 	}
 }
 
-// SsapConnect connects and registers. clientKey "" asks the TV to show the pairing prompt
-// (waits up to timeoutSec for the user to accept). Returns the client-key to store.
-func SsapConnect(id, host, clientKey string, timeoutSec int) (string, error) {
+var pendingPin = map[string]*ssapConn{} // id -> connection waiting for a PIN (guarded by ssapMu)
+
+// SsapConnect connects and registers. clientKey "" asks the TV to pair: pairingType "PROMPT" shows an
+// accept prompt, "PIN" shows a code on the TV that is sent with SsapSendPin while this call waits.
+// Tries wss:3001 first, then ws:3000 (also when the TV refuses the pairing on one of them).
+// Returns the client-key to store. Errors keep the TV's own text after the code.
+func SsapConnect(id, host, clientKey, pairingType string, timeoutSec int) (string, error) {
 	if timeoutSec <= 0 {
-		timeoutSec = 60
+		timeoutSec = 90
 	}
-	var ws *websocket.Conn
-	var secure bool
+	if pairingType == "" {
+		pairingType = "PROMPT"
+	}
+	var errs []string
 	var lastErr error
 	for _, u := range []string{"wss://" + net.JoinHostPort(host, wssPort), "ws://" + net.JoinHostPort(host, wsPort)} {
-		w, _, err := dialer().Dial(u, nil)
+		key, err := ssapTry(id, u, clientKey, pairingType, timeoutSec)
 		if err == nil {
-			ws, secure = w, strings.HasPrefix(u, "wss")
-			break
+			return key, nil
 		}
 		lastErr = err
+		errs = append(errs, u+" → "+err.Error())
+		// The user saw the prompt and waited: don't make them wait twice.
+		if strings.HasPrefix(err.Error(), "PAIRING_TIMEOUT") {
+			break
+		}
 	}
-	if ws == nil {
-		return "", fmt.Errorf("REMOTE_UNREACHABLE: %v", lastErr)
+	code := "REMOTE_ERROR"
+	if m := strings.SplitN(lastErr.Error(), ":", 2); len(m) > 0 && strings.ToUpper(m[0]) == m[0] {
+		code = m[0]
 	}
-	c := &ssapConn{ws: ws, secure: secure, host: host, waiters: map[string]chan map[string]any{}}
+	return "", fmt.Errorf("%s: %s", code, strings.Join(errs, " | "))
+}
+
+func ssapTry(id, u, clientKey, pairingType string, timeoutSec int) (string, error) {
+	ws, _, err := dialer().Dial(u, nil)
+	if err != nil {
+		return "", fmt.Errorf("REMOTE_UNREACHABLE: %v", err)
+	}
+	c := &ssapConn{ws: ws, secure: strings.HasPrefix(u, "wss"), waiters: map[string]chan map[string]any{}}
 	go c.readLoop()
 
 	var payload map[string]any
 	json.Unmarshal([]byte(registerJSON), &payload)
+	payload["pairingType"] = pairingType
 	if clientKey != "" {
 		payload["client-key"] = clientKey
 	}
@@ -131,12 +151,19 @@ func SsapConnect(id, host, clientKey string, timeoutSec int) (string, error) {
 		ws.Close()
 		return "", fmt.Errorf("REMOTE_UNREACHABLE: %v", err)
 	}
+	defer func() {
+		ssapMu.Lock()
+		if pendingPin[id] == c {
+			delete(pendingPin, id)
+		}
+		ssapMu.Unlock()
+	}()
 	deadline := time.After(time.Duration(timeoutSec) * time.Second)
 	for {
 		select {
 		case m, ok := <-ch:
 			if !ok {
-				return "", errors.New("REMOTE_CLOSED")
+				return "", errors.New("REMOTE_CLOSED: the TV closed the connection")
 			}
 			switch m["type"] {
 			case "registered":
@@ -156,17 +183,37 @@ func SsapConnect(id, host, clientKey string, timeoutSec int) (string, error) {
 			case "error":
 				ws.Close()
 				e, _ := m["error"].(string)
-				if strings.Contains(strings.ToLower(e), "cancel") || strings.Contains(strings.ToLower(e), "reject") {
-					return "", errors.New("PAIRING_REJECTED: " + e)
+				raw, _ := json.Marshal(m)
+				le := strings.ToLower(e)
+				if strings.Contains(le, "cancel") || strings.Contains(le, "reject") || strings.Contains(le, "denied") {
+					return "", fmt.Errorf("PAIRING_REJECTED: %s", raw)
 				}
-				return "", errors.New("REMOTE_ERROR: " + e)
+				return "", fmt.Errorf("REMOTE_ERROR: %s", raw)
+			case "response":
+				p, _ := m["payload"].(map[string]any)
+				if pt, _ := p["pairingType"].(string); pt == "PIN" {
+					ssapMu.Lock()
+					pendingPin[id] = c
+					ssapMu.Unlock()
+				}
+				// PROMPT / PIN shown on the TV: keep waiting
 			}
-			// "response" with pairingType PROMPT: the TV is showing the prompt, keep waiting
 		case <-deadline:
 			ws.Close()
-			return "", errors.New("PAIRING_TIMEOUT")
+			return "", errors.New("PAIRING_TIMEOUT: no answer on the TV")
 		}
 	}
+}
+
+// SsapSendPin sends the code shown on the TV while SsapConnect waits in PIN mode.
+func SsapSendPin(id, pin string) error {
+	ssapMu.Lock()
+	c := pendingPin[id]
+	ssapMu.Unlock()
+	if c == nil {
+		return errors.New("PIN_NOT_EXPECTED")
+	}
+	return c.send(map[string]any{"type": "request", "id": "pin1", "uri": "ssap://pairing/setPin", "payload": map[string]any{"pin": pin}})
 }
 
 func (c *ssapConn) close() {

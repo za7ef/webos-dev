@@ -61,14 +61,17 @@ export function errText(e) {
     REMOTE_NOT_CONNECTED: 'الريموت غير متصل.',
     REMOTE_CLOSED: 'انقطع اتصال الريموت.',
     REMOTE_ERROR: 'التلفزيون رفض الأمر.',
-    PAIRING_REJECTED: 'انرفض الاقتران من التلفزيون.',
+    PAIRING_REJECTED: 'التلفزيون رفض الاقتران. جرّب «الاقتران بالرمز (PIN)».',
+    PIN_NOT_EXPECTED: 'التلفزيون ما طلب رمز. اضغط «الاقتران بالرمز» من جديد.',
     PAIRING_TIMEOUT: 'ما انقبل الاقتران. اضغط «قبول» على التلفزيون أول ما تطلع الرسالة.',
     POINTER_UNAVAILABLE: 'الماوس غير متاح في هذا التلفزيون.',
     BAD_MAC: 'عنوان MAC غير صحيح. مثال: A1:B2:C3:D4:E5:F6',
     WAKE_FAILED: 'ما قدر يرسل أمر التشغيل.',
   }[c];
   const raw = String((e && e.message) || e || '');
-  return m ? (c === 'LUNA_FAILED' || c === 'REMOTE_ERROR' ? `${m}\n${raw.replace(/^[A-Z_]+:\s*/, '').slice(0, 300)}` : m) : raw.slice(0, 300);
+  // Remote and luna errors keep the TV's own text under the friendly line (useful in screenshots).
+  const detail = /^(LUNA_|REMOTE_|PAIRING_|POINTER_)/.test(c) ? raw.replace(/^[A-Z_]+:\s*/, '').slice(0, 500) : '';
+  return m ? (detail ? `${m}\n\n${detail}` : m) : raw.slice(0, 500);
 }
 
 // ---------- SSH (Developer Mode) ----------
@@ -177,17 +180,28 @@ export async function devModeExtend(tv) {
   return j;
 }
 
+// MAC for Wake-on-LAN read over SSH (Developer Mode), when the remote never connected yet.
+const MAC_RE = /([0-9a-f]{2}(?::[0-9a-f]{2}){5})/i;
+export async function fetchMacSSH(tv) {
+  await connectSSH(tv);
+  const r = await ssh.exec(tv.id, 'for i in wlan0 eth0; do cat /sys/class/net/$i/address 2>/dev/null; done; ip link 2>/dev/null; ifconfig 2>/dev/null', 15);
+  const macs = ((r.out || '').match(new RegExp(MAC_RE.source, 'gi')) || []).filter((m) => !/^(00:){5}00$|^ff(:ff){5}$/i.test(m));
+  const mac = macs[0] ? macs[0].toUpperCase() : '';
+  if (mac) await updateTV(tv.id, { mac });
+  return mac;
+}
+
 // ---------- Remote (SSAP, no Developer Mode) ----------
-export async function connectRemote(tv, onPrompt) {
+export async function connectRemote(tv, onPrompt, pairingType = 'PROMPT') {
   if (remote.connected(tv.id)) return;
   const ck = await SecureStore.getItemAsync(kCk(tv.id));
   if (!ck && onPrompt) onPrompt();
   try {
-    const key = await remote.connect(tv.id, tv.host, ck || '', 60);
+    const key = await remote.connect(tv.id, tv.host, ck || '', pairingType, 90);
     if (key && key !== ck) await SecureStore.setItemAsync(kCk(tv.id), key);
   } catch (e) {
     // A stale client-key (TV reset): forget it so the next try shows the pairing prompt.
-    if (ck && /REMOTE_ERROR/.test(String(e.message))) await SecureStore.deleteItemAsync(kCk(tv.id)).catch(() => {});
+    if (ck && /REMOTE_ERROR|PAIRING_REJECTED/.test(String(e.message))) await SecureStore.deleteItemAsync(kCk(tv.id)).catch(() => {});
     throw e;
   }
   // Save the TV's MAC for Wake-on-LAN when it isn't known yet.
@@ -210,4 +224,5 @@ export const rc = {
   click: (tv) => remote.pointer(tv.id, 'type:click\n\n'),
   scroll: (tv, dx, dy) => remote.pointer(tv.id, `type:scroll\ndx:${dx}\ndy:${dy}\n\n`),
   wake: (tv) => remote.wake(tv.mac, tv.host),
+  sendPin: (tv, pin) => remote.sendPin(tv.id, pin),
 };

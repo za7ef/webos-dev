@@ -33,7 +33,8 @@ export const ssh = {
 };
 
 export const remote = {
-  connect: (id, host, clientKey, timeoutSec = 60) => need().ssapConnect(id, host, clientKey || '', timeoutSec),
+  connect: (id, host, clientKey, pairingType = 'PROMPT', timeoutSec = 90) => need().ssapConnect(id, host, clientKey || '', pairingType, timeoutSec),
+  sendPin: (id, pin) => need().ssapSendPin(id, String(pin).trim()),
   request: async (id, uri, payload = {}, timeoutSec = 10) => JSON.parse((await need().ssapRequest(id, uri, JSON.stringify(payload), timeoutSec)) || '{}'),
   pointer: (id, msg) => need().ssapPointer(id, msg),
   disconnect: (id) => (mod ? mod.ssapDisconnect(id) : Promise.resolve()),

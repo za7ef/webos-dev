@@ -9,6 +9,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+var reject bool
+
 func TestSsap(t *testing.T) {
 	up := websocket.Upgrader{}
 	got := make(chan string, 4)
@@ -32,6 +34,10 @@ func TestSsap(t *testing.T) {
 			}
 			switch m["type"] {
 			case "register":
+				if reject {
+					c.WriteJSON(map[string]any{"type": "error", "id": m["id"], "error": "403 cancelled", "payload": map[string]any{}})
+					continue
+				}
 				c.WriteJSON(map[string]any{"type": "response", "id": m["id"], "payload": map[string]any{"pairingType": "PROMPT"}})
 				time.Sleep(200 * time.Millisecond)
 				c.WriteJSON(map[string]any{"type": "registered", "id": m["id"], "payload": map[string]any{"client-key": "KEY1"}})
@@ -47,7 +53,7 @@ func TestSsap(t *testing.T) {
 	wssPort, wsPort = "39301", "39300"
 	go http.ListenAndServe("127.0.0.1:39300", mux)
 	time.Sleep(100 * time.Millisecond)
-	k, err := SsapConnect("tv", "127.0.0.1", "", 5)
+	k, err := SsapConnect("tv", "127.0.0.1", "", "PROMPT", 5)
 	if err != nil || k != "KEY1" {
 		t.Fatal(k, err)
 	}
@@ -60,6 +66,13 @@ func TestSsap(t *testing.T) {
 		t.Fatal(s)
 	}
 	SsapDisconnect("tv")
+	// rejected on both endpoints -> raw text kept
+	reject = true
+	_, err = SsapConnect("tv", "127.0.0.1", "", "PROMPT", 5)
+	t.Log(err)
+	if err == nil || !strings.HasPrefix(err.Error(), "PAIRING_REJECTED") || !strings.Contains(err.Error(), "403") {
+		t.Fatal(err)
+	}
 	if SsapConnected("tv") {
 		t.Fatal("still")
 	}

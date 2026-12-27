@@ -4,7 +4,7 @@ import { View, Pressable, PanResponder, TextInput, ActionSheetIOS, Modal, Scroll
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Txt, Btn, Card, Seg, tap } from '../ui';
 import { th } from '../theme';
-import { connectRemote, rc, errText, getTV } from '../tv';
+import { connectRemote, rc, errText, getTV, fetchMacSSH } from '../tv';
 import { remote } from '../../modules/webos-ssh/src';
 
 function Key({ icon, mci, label, onPress, onLongPress, style, color, size = 22, bg }) {
@@ -20,7 +20,8 @@ function Key({ icon, mci, label, onPress, onLongPress, style, color, size = 22, 
 
 export default function Remote({ tv: tv0, onPad }) {
   const [tv, setTv] = useState(tv0);
-  const [state, setState] = useState('idle'); // idle | connecting | prompt | ok | err
+  const [state, setState] = useState('idle'); // idle | connecting | prompt | pin | ok | err
+  const [pin, setPin] = useState('');
   const [err, setErr] = useState('');
   const [mode, setMode] = useState('keys');
   const [nums, setNums] = useState(false);
@@ -35,10 +36,10 @@ export default function Remote({ tv: tv0, onPad }) {
     flash(errText(e));
   });
 
-  const connect = async () => {
-    setErr(''); setState('connecting');
+  const connect = async (pairingType = 'PROMPT') => {
+    setErr(''); setPin(''); setState('connecting');
     try {
-      await connectRemote(tv, () => setState('prompt'));
+      await connectRemote(tv, () => setState(pairingType === 'PIN' ? 'pin' : 'prompt'), pairingType);
       setState('ok');
       getTV(tv.id).then((t) => t && setTv(t));
       rc.req(tv, 'ssap://audio/getStatus').then((r) => setMuted(!!r.mute)).catch(() => {});
@@ -51,7 +52,15 @@ export default function Remote({ tv: tv0, onPad }) {
   const btn = (name) => run(() => rc.button(tv, name));
   const req = (uri, payload) => run(() => rc.req(tv, uri, payload));
 
-  const wake = () => {
+  const sendPin = () => { tap('medium'); rc.sendPin(tv, pin).catch((e) => setErr(errText(e))); };
+
+  const wake = async () => {
+    if (!tv.mac && tv.hasKey) {
+      try { const mac = await fetchMacSSH(tv); if (mac) { const t = { ...tv, mac }; setTv(t); return wakeWith(t); } } catch {}
+    }
+    return wakeWith(tv);
+  };
+  const wakeWith = (tv) => {
     if (!tv.mac) { Alert.alert('التشغيل عن بعد', 'ما فيه عنوان MAC محفوظ. اتصل بالريموت مرة والتلفزيون شغال عشان ينحفظ تلقائي، أو اكتبه من «تعديل التلفزيون».'); return; }
     run(async () => {
       await rc.wake(tv);
@@ -89,14 +98,24 @@ export default function Remote({ tv: tv0, onPad }) {
       <Card style={{ alignItems: 'center', gap: 12, paddingVertical: 26 }}>
         {state === 'connecting' || state === 'prompt' ? <ActivityIndicator color={th.accent2} size="large" /> : <Ionicons name="game-controller-outline" size={42} color={th.accent2} />}
         <Txt bold size={17} center>
-          {state === 'prompt' ? 'اقبل الاقتران على التلفزيون' : state === 'connecting' ? 'جاري الاتصال بالريموت…' : 'الريموت غير متصل'}
+          {state === 'pin' ? 'اكتب الرمز اللي طالع على التلفزيون' : state === 'prompt' ? 'اقبل الاقتران على التلفزيون' : state === 'connecting' ? 'جاري الاتصال بالريموت…' : 'الريموت غير متصل'}
         </Txt>
         {state === 'prompt' ? <Txt sub center>بتطلع رسالة على شاشة التلفزيون، اضغط «قبول» بالريموت الأصلي. هذا مرة وحدة بس.</Txt> : null}
-        {err ? <Txt center style={{ color: '#FCA5A5', lineHeight: 21 }}>{err}</Txt> : null}
+        {state === 'pin' ? (
+          <View style={{ alignSelf: 'stretch', gap: 10 }}>
+            <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" autoFocus placeholder="12345678" placeholderTextColor={th.dim}
+              style={{ backgroundColor: th.bg2, color: th.text, borderRadius: 12, padding: 12, fontSize: 22, textAlign: 'center', letterSpacing: 4 }} />
+            <Btn title="أرسل الرمز" icon="checkmark" disabled={!pin.trim()} onPress={sendPin} />
+          </View>
+        ) : null}
+        {err ? <Txt selectable center style={{ color: '#FCA5A5', lineHeight: 21 }}>{err}</Txt> : null}
         {state === 'idle' || state === 'err' ? (
-          <View style={{ flexDirection: 'row', gap: 10, alignSelf: 'stretch' }}>
-            <Btn title="اتصل" icon="link" onPress={connect} style={{ flex: 1 }} />
-            <Btn title="شغّل التلفزيون" icon="power" kind="secondary" onPress={wake} style={{ flex: 1 }} />
+          <View style={{ alignSelf: 'stretch', gap: 10 }}>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Btn title="اتصل" icon="link" onPress={() => connect('PROMPT')} style={{ flex: 1 }} />
+              <Btn title="شغّل التلفزيون" icon="power" kind="secondary" onPress={wake} style={{ flex: 1 }} />
+            </View>
+            <Btn title="الاقتران بالرمز (PIN)" icon="keypad-outline" kind="secondary" onPress={() => connect('PIN')} />
           </View>
         ) : null}
       </Card>
