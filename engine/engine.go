@@ -347,6 +347,14 @@ func lunaWaitWith(c *conn, id, bin, uri, payload string, ok *regexp.Regexp, time
 	}
 	var errBuf bytes.Buffer
 	s.Stderr = &errBuf
+	// "luna-send -i" stops as soon as its stdin hits EOF (ares-cli and dev-manager both keep stdin
+	// open and send EOF only to end the call). A nil Stdin would close it at once and the TV would
+	// exit before replying, so hold a pipe open until we are done.
+	stdin, err := s.StdinPipe()
+	if err != nil {
+		return "", false, err
+	}
+	defer stdin.Close()
 	if err := s.Start(lunaCmd(bin, "-i", uri, payload)); err != nil {
 		return "", false, err
 	}
@@ -401,7 +409,10 @@ func lunaWaitWith(c *conn, id, bin, uri, payload string, ok *regexp.Regexp, time
 			if errors.As(werr, &ee) && ee.ExitStatus() == 127 {
 				return "", true, nil
 			}
-			return "", false, fmt.Errorf("LUNA_CLOSED: %s", strings.TrimSpace(errBuf.String()))
+			mu.Lock()
+			last := lunaLast[id]
+			mu.Unlock()
+			return "", false, fmt.Errorf("LUNA_CLOSED: exit=%v stderr=%q last=%s", werr, strings.TrimSpace(errBuf.String()), last)
 		}
 		return r.msg, false, r.err
 	case <-time.After(time.Duration(timeoutSec) * time.Second):

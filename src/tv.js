@@ -70,7 +70,7 @@ export function errText(e) {
   }[c];
   const raw = String((e && e.message) || e || '');
   // Remote and luna errors keep the TV's own text under the friendly line (useful in screenshots).
-  const detail = /^(LUNA_|REMOTE_|PAIRING_|POINTER_)/.test(c) ? raw.replace(/^[A-Z_]+:\s*/, '').slice(0, 500) : '';
+  const detail = /^(LUNA_|REMOTE_|PAIRING_|POINTER_|UPLOAD|SFTP|CONNECT|TIMEOUT|ERROR)/.test(c) || /\[/.test(raw) ? raw.replace(/^[A-Z_]+:\s*/, '').slice(0, 500) : '';
   return m ? (detail ? `${m}\n\n${detail}` : m) : raw.slice(0, 500);
 }
 
@@ -122,17 +122,27 @@ export async function uninstallApp(tv, id) {
 const localPath = (uri) => decodeURIComponent(String(uri).replace(/^file:\/\//, ''));
 
 // Upload + install. onStep(text, fraction|null) reports progress.
+// Wraps a step so a failure says which step broke (shown under the error in the UI).
+const step = async (name, fn) => {
+  try { return await fn(); } catch (e) {
+    const m = String((e && e.message) || e);
+    const code = (m.match(/^[A-Z_]+/) || ['ERROR'])[0];
+    const err = new Error(`${code}: [${name}] ${m.replace(/^[A-Z_]+:\s*/, '')}`);
+    throw err;
+  }
+};
+
 export async function installIpk(tv, uri, onStep) {
-  await connectSSH(tv);
+  await step('الاتصال SSH', () => connectSSH(tv));
   const remotePath = `/media/developer/temp/webosdev_${Date.now().toString(36)}.ipk`;
-  await ssh.exec(tv.id, 'mkdir -p /media/developer/temp', 15);
+  await step('تجهيز المجلد', () => ssh.exec(tv.id, 'mkdir -p /media/developer/temp', 15));
   let timer = setInterval(() => {
     const p = ssh.putProgress(tv.id).split('/').map(Number);
     if (p.length === 2 && p[1] > 0) onStep && onStep('جاري رفع الملف للتلفزيون…', p[0] / p[1]);
   }, 300);
   try {
     onStep && onStep('جاري رفع الملف للتلفزيون…', 0);
-    await ssh.put(tv.id, localPath(uri), remotePath);
+    await step('رفع الملف', () => ssh.put(tv.id, localPath(uri), remotePath));
   } finally { clearInterval(timer); }
   onStep && onStep('جاري التثبيت على التلفزيون…', null);
   timer = setInterval(() => {
@@ -143,7 +153,7 @@ export async function installIpk(tv, uri, onStep) {
     } catch {}
   }, 500);
   try {
-    const r = await ssh.lunaWait(tv.id, 'luna://com.webos.appInstallService/dev/install', { id: 'com.ares.defaultName', ipkUrl: remotePath, subscribe: true }, 'installed', 900);
+    const r = await step('التثبيت (appInstallService)', () => ssh.lunaWait(tv.id, 'luna://com.webos.appInstallService/dev/install', { id: 'com.ares.defaultName', ipkUrl: remotePath, subscribe: true }, 'installed', 900));
     return r;
   } finally {
     clearInterval(timer);
