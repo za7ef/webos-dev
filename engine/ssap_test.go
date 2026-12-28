@@ -9,7 +9,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-var reject bool
+var reject, blacklist bool
 
 func TestSsap(t *testing.T) {
 	up := websocket.Upgrader{}
@@ -34,6 +34,10 @@ func TestSsap(t *testing.T) {
 			}
 			switch m["type"] {
 			case "register":
+				if mf, _ := m["payload"].(map[string]any)["manifest"].(map[string]any); blacklist && mf["signed"] != nil {
+					c.WriteJSON(map[string]any{"type": "error", "id": m["id"], "error": "403 Pairing rejected: blacklisted certificate detected", "payload": map[string]any{}})
+					continue
+				}
 				if reject {
 					c.WriteJSON(map[string]any{"type": "error", "id": m["id"], "error": "403 cancelled", "payload": map[string]any{}})
 					continue
@@ -66,6 +70,13 @@ func TestSsap(t *testing.T) {
 		t.Fatal(s)
 	}
 	SsapDisconnect("tv")
+	// blacklisted signature -> unsigned retry succeeds
+	blacklist = true
+	if _, err := SsapConnect("tv", "127.0.0.1", "", "PROMPT", 5); err != nil {
+		t.Fatal("unsigned fallback:", err)
+	}
+	SsapDisconnect("tv")
+	blacklist = false
 	// rejected on both endpoints -> raw text kept
 	reject = true
 	_, err = SsapConnect("tv", "127.0.0.1", "", "PROMPT", 5)

@@ -114,7 +114,19 @@ func SsapConnect(id, host, clientKey, pairingType string, timeoutSec int) (strin
 	var errs []string
 	var lastErr error
 	for _, u := range []string{"wss://" + net.JoinHostPort(host, wssPort), "ws://" + net.JoinHostPort(host, wsPort)} {
-		key, err := ssapTry(id, u, clientKey, pairingType, timeoutSec)
+		unsigned := unsignedHosts[host]
+		key, err := ssapTry(id, u, clientKey, pairingType, unsigned, timeoutSec)
+		// Newer firmware blacklists the well-known signed manifest ("403 ... blacklisted certificate").
+		// Same fix as lgtv2 2.0.1 / aiowebostv: register again without the signed block.
+		if err != nil && !unsigned && strings.Contains(strings.ToLower(err.Error()), "blacklisted") {
+			errs = append(errs, u+" (signed) → "+err.Error())
+			key, err = ssapTry(id, u, clientKey, pairingType, true, timeoutSec)
+			if err == nil {
+				ssapMu.Lock()
+				unsignedHosts[host] = true
+				ssapMu.Unlock()
+			}
+		}
 		if err == nil {
 			return key, nil
 		}
@@ -132,7 +144,31 @@ func SsapConnect(id, host, clientKey, pairingType string, timeoutSec int) (strin
 	return "", fmt.Errorf("%s: %s", code, strings.Join(errs, " | "))
 }
 
-func ssapTry(id, u, clientKey, pairingType string, timeoutSec int) (string, error) {
+var unsignedHosts = map[string]bool{} // hosts that need the unsigned manifest (this app session)
+
+// unsignedManifest drops "signed"/"signatures" and asks for the signed block's permissions directly,
+// otherwise the pointer socket, text input and app list answer 401.
+func unsignedManifest(m map[string]any) map[string]any {
+	seen := map[string]bool{}
+	var perms []any
+	add := func(v any) {
+		l, _ := v.([]any)
+		for _, p := range l {
+			if s, _ := p.(string); s != "" && !seen[s] {
+				seen[s] = true
+				perms = append(perms, s)
+			}
+		}
+	}
+	if sg, _ := m["signed"].(map[string]any); sg != nil {
+		add(sg["permissions"])
+	}
+	add(m["permissions"])
+	add([]any{"CONTROL_INPUT_TEXT", "CONTROL_MOUSE_AND_KEYBOARD", "READ_INSTALLED_APPS", "READ_LGE_SDX", "READ_NOTIFICATIONS", "SEARCH", "WRITE_SETTINGS", "WRITE_NOTIFICATION_ALERT", "CONTROL_POWER", "READ_CURRENT_CHANNEL", "READ_RUNNING_APPS", "READ_UPDATE_INFO", "UPDATE_FROM_REMOTE_APP", "READ_LGE_TV_INPUT_EVENTS", "READ_TV_CURRENT_TIME", "READ_NETWORK_STATE", "READ_INPUT_DEVICE_LIST", "READ_APP_STATUS", "READ_POWER_STATE", "READ_COUNTRY_INFO", "READ_SETTINGS"})
+	return map[string]any{"manifestVersion": m["manifestVersion"], "appVersion": "1.0", "permissions": perms}
+}
+
+func ssapTry(id, u, clientKey, pairingType string, unsigned bool, timeoutSec int) (string, error) {
 	ws, _, err := dialer().Dial(u, nil)
 	if err != nil {
 		return "", fmt.Errorf("REMOTE_UNREACHABLE: %v", err)
@@ -143,6 +179,11 @@ func ssapTry(id, u, clientKey, pairingType string, timeoutSec int) (string, erro
 	var payload map[string]any
 	json.Unmarshal([]byte(registerJSON), &payload)
 	payload["pairingType"] = pairingType
+	if unsigned {
+		if m, _ := payload["manifest"].(map[string]any); m != nil {
+			payload["manifest"] = unsignedManifest(m)
+		}
+	}
 	if clientKey != "" {
 		payload["client-key"] = clientKey
 	}
