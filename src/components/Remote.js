@@ -236,8 +236,11 @@ function TouchPad({ tv, onError }) {
   }, []);
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponderCapture: () => true,
     onMoveShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponderCapture: () => true,
     onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
     onPanResponderGrant: (e, g) => { last.current = { x: g.dx, y: g.dy, moved: 0, t: Date.now(), two: false }; },
     onPanResponderMove: (e, g) => {
       const l = last.current;

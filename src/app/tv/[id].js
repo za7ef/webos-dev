@@ -1,6 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, ScrollView, Pressable, ActionSheetIOS, Alert } from 'react-native';
-import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Header, Seg, useTopPad, tap } from '../../ui';
 import { th } from '../../theme';
@@ -18,6 +18,12 @@ export default function TVScreen() {
   const [tab, setTab] = useState(tab0 ? String(tab0) : 'remote');
   const [appsKey, setAppsKey] = useState(0);
   const [padOn, setPadOn] = useState(false); // the touchpad needs the page to stop scrolling
+  const navigation = useNavigation();
+  // iOS back-swipe is native and beats any JS gesture: turn it off on the remote tab (mouse pad,
+  // D-pad swipes). Back stays available from the header button.
+  useEffect(() => {
+    navigation.setOptions({ gestureEnabled: tab !== 'remote', fullScreenGestureEnabled: false });
+  }, [tab, navigation]);
   useFocusEffect(useCallback(() => { getTV(String(id)).then(setTv); }, [id]));
 
   const menu = () => ActionSheetIOS.showActionSheetWithOptions(
