@@ -46,7 +46,8 @@ export default function Voice({ tv }) {
   };
 
   const act = async (said) => {
-    if (!said) { setDid('ما سمعت شي.'); return; }
+    if (!said) { setDid('✗ ما سمعت شي.'); return; }
+    setDid('… جاري التنفيذ');
     if (dictate === 'youtube' || dictate === 'netflix') {
       try { await appSearch(tv, dictate, said); setDid(`✓ انفتح البحث في ${dictate === 'youtube' ? 'يوتيوب' : 'نتفلكس'}: ${said}`); tap('medium'); }
       catch (e) { setDid(`✗ ${errText(e)}`); }
@@ -70,17 +71,27 @@ export default function Voice({ tv }) {
     } catch (e) { setDid(`✗ ${cmd ? cmd.label + ': ' : ''}${errText(e)}`); }
   };
 
+  // Handlers read the latest act/mode through refs (no stale closure), and the action runs once
+  // per press: on "end", or 1.5 s after release if iOS never sends "end".
+  const actRef = useRef(null);
+  actRef.current = act;
+  const finish = () => {
+    if (handled.current) return;
+    handled.current = true;
+    setListening(false);
+    actRef.current(text.current.trim());
+  };
+
   useSpeechRecognitionEvent('result', (e) => {
     const t = (e.results && e.results[0] && e.results[0].transcript) || '';
     text.current = t; setHeard(t);
   });
-  useSpeechRecognitionEvent('end', () => {
-    setListening(false);
-    if (!handled.current) { handled.current = true; act(text.current.trim()); }
-  });
+  useSpeechRecognitionEvent('end', () => { setListening(false); finish(); });
   useSpeechRecognitionEvent('error', (e) => {
     setListening(false);
-    if (e.error !== 'no-speech' && e.error !== 'aborted') setDid(`✗ ${e.message || e.error}`);
+    if (text.current.trim()) { finish(); return; }
+    handled.current = true;
+    setDid(e.error === 'no-speech' ? '✗ ما سمعت شي.' : `✗ ${e.message || e.error}`);
   });
 
   const start = async () => {
@@ -101,7 +112,10 @@ export default function Voice({ tv }) {
     });
     setListening(true);
   };
-  const stop = () => { if (listening) ExpoSpeechRecognitionModule.stop(); };
+  const stop = () => {
+    try { ExpoSpeechRecognitionModule.stop(); } catch {}
+    setTimeout(finish, 1500);
+  };
 
   return (
     <Card style={{ gap: 10 }}>
