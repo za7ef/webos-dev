@@ -1,15 +1,16 @@
 // Hold-to-talk voice commands for the remote. iOS speech recognition (on-device when available).
 import React, { useRef, useState } from 'react';
-import { View, Pressable, Alert } from 'react-native';
+import { View, Pressable, Alert, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { Txt, Card, tap } from '../ui';
 import { th } from '../theme';
-import { rc, errText } from '../tv';
+import { rc, errText, appSearch } from '../tv';
 import { parse } from '../voice';
 
 export default function Voice({ tv }) {
   const [lang, setLang] = useState('ar-SA');
+  const [q, setQ] = useState('');
   const [dictate, setDictate] = useState(false); // «إدخال صوتي»: speech goes straight into the TV's text field
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState('');
@@ -41,15 +42,16 @@ export default function Voice({ tv }) {
       }
       return rc.req(tv, 'ssap://tv/switchInput', { inputId: d.id });
     },
-    youtubeSearch: async (q) => {
-      const list = await loadApps();
-      const yt = list.find((a) => /youtube/i.test(`${a.id} ${a.title}`)) || { id: 'youtube.leanback.v4' };
-      return rc.req(tv, 'ssap://system.launcher/launch', { id: yt.id, contentTarget: `https://www.youtube.com/tv#/search?q=${encodeURIComponent(q)}` });
-    },
+    search: (key, q) => appSearch(tv, key, q),
   };
 
   const act = async (said) => {
     if (!said) { setDid('ما سمعت شي.'); return; }
+    if (dictate === 'youtube' || dictate === 'netflix') {
+      try { await appSearch(tv, dictate, said); setDid(`✓ انفتح البحث في ${dictate === 'youtube' ? 'يوتيوب' : 'نتفلكس'}: ${said}`); tap('medium'); }
+      catch (e) { setDid(`✗ ${errText(e)}`); }
+      return;
+    }
     if (dictate) {
       try {
         await rc.req(tv, 'ssap://com.webos.service.ime/insertText', { text: said, replace: 0 });
@@ -110,7 +112,9 @@ export default function Voice({ tv }) {
         </Pressable>
         <View style={{ flex: 1, gap: 4 }}>
           <Txt style={{ fontWeight: '700' }}>{listening ? 'أسمعك… اترك الزر لما تخلص' : 'اضغط مطوّل وتكلم'}</Txt>
-          <Txt sub style={{ fontSize: 13 }}>{dictate
+          <Txt sub style={{ fontSize: 13 }}>{dictate === 'youtube' || dictate === 'netflix'
+            ? 'قول اللي تبي تدوّر عليه، وينفتح التطبيق على صفحة البحث.'
+            : dictate
             ? 'افتح خانة البحث في التطبيق على التلفزيون، وكلامك ينكتب فيها مباشرة.'
             : 'مثال: «ارفع الصوت»، «افتح يوتيوب»، «ابحث عن ناروتو في يوتيوب»'}</Txt>
         </View>
@@ -120,10 +124,21 @@ export default function Voice({ tv }) {
         </Pressable>
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        {[[false, 'أوامر'], [true, 'إدخال صوتي']].map(([v, l]) => (
+        {[[false, 'أوامر'], [true, 'كتابة بالصوت'], ['youtube', 'بحث يوتيوب']].map(([v, l]) => (
           <Pressable key={l} onPress={() => { tap(); setDictate(v); setDid(''); }}
             style={{ flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 10, backgroundColor: dictate === v ? th.card2 : th.bg2, borderWidth: dictate === v ? 1 : 0, borderColor: th.accent }}>
             <Txt style={{ fontWeight: dictate === v ? '700' : '400' }}>{l}</Txt>
+          </Pressable>
+        ))}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+        <TextInput value={q} onChangeText={setQ} placeholder="اكتب اللي تبي تدوّر عليه" placeholderTextColor={th.dim} returnKeyType="search"
+          onSubmitEditing={() => q.trim() && appSearch(tv, 'youtube', q.trim()).then(() => setDid(`✓ بحث في يوتيوب: ${q.trim()}`), (e) => setDid(`✗ ${errText(e)}`))}
+          style={{ flex: 1, backgroundColor: th.bg2, color: th.text, borderRadius: 10, padding: 10, textAlign: 'right' }} />
+        {[['youtube', 'يوتيوب'], ['netflix', 'نتفلكس']].map(([k, l]) => (
+          <Pressable key={k} disabled={!q.trim()} onPress={() => { tap(); appSearch(tv, k, q.trim()).then(() => setDid(`✓ بحث في ${l}: ${q.trim()}`), (e) => setDid(`✗ ${errText(e)}`)); }}
+            style={{ paddingHorizontal: 10, paddingVertical: 10, borderRadius: 10, backgroundColor: th.card2, opacity: q.trim() ? 1 : 0.5 }}>
+            <Txt style={{ fontWeight: '700', fontSize: 13 }}>{l}</Txt>
           </Pressable>
         ))}
       </View>

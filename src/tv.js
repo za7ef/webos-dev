@@ -223,6 +223,27 @@ export async function connectRemote(tv, onPrompt, pairingType = 'PROMPT') {
   }
 }
 
+// Search inside apps that draw their own keyboard (IME typing can't reach them): open the app
+// straight on its search page with the query.
+// YouTube: params.contentTarget is read as a youtube.com/tv route (webosbrew/youtube-webos, lgtv remotes).
+// Netflix: DIAL-style contentId "m=<url>&source_type=4" (community recipe, not official).
+export const SEARCH_APPS = {
+  youtube: { name: 'يوتيوب', match: /youtube/i, fallbackId: 'youtube.leanback.v4',
+    payload: (id, q) => ({ id, params: { contentTarget: `https://www.youtube.com/tv#/search?q=${encodeURIComponent(q)}` } }) },
+  netflix: { name: 'نتفلكس', match: /netflix/i, fallbackId: 'netflix',
+    payload: (id, q) => ({ id, contentId: `m=${encodeURIComponent(`https://www.netflix.com/search?q=${encodeURIComponent(q)}`)}&source_type=4` }) },
+};
+export async function appSearch(tv, key, q) {
+  const a = SEARCH_APPS[key];
+  let id = a.fallbackId;
+  try {
+    const r = await rc.req(tv, 'ssap://com.webos.applicationManager/listLaunchPoints');
+    const hit = (r.launchPoints || []).find((x) => a.match.test(`${x.id} ${x.title}`));
+    if (hit) id = hit.id;
+  } catch {}
+  return rc.req(tv, 'ssap://system.launcher/launch', a.payload(id, q));
+}
+
 export const rc = {
   req: async (tv, uri, payload) => {
     const r = await remote.request(tv.id, uri, payload || {});

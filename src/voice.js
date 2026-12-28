@@ -73,12 +73,16 @@ export function parse(raw, apps) {
   if (!t) return null;
 
   // Search on YouTube: "ابحث عن X في يوتيوب" / "search X on youtube"
-  let m = t.match(/(?:ابحث|دور|search(?: for)?)\s+(?:عن\s+|على\s+)?(.+?)\s+(?:في|على|بال|on|in)\s*(?:ال)?(?:يوتيوب|يوتوب|youtube)$/)
-    || t.match(/(?:يوتيوب|يوتوب|youtube)\s+(?:ابحث|دور|search(?: for)?)\s+(?:عن\s+)?(.+)$/);
-  if (m) {
-    const q = m[1].trim();
-    return { label: `بحث في يوتيوب: ${q}`, run: (c) => c.youtubeSearch(q) };
+  const SA = { youtube: 'يوتيوب|يوتوب|youtube', netflix: 'نتفلكس|نتفليكس|netflix' };
+  for (const [key, names] of Object.entries(SA)) {
+    const m1 = t.match(new RegExp(`(?:ابحث|دور|search(?: for)?)\\s+(?:عن\\s+|علي\\s+)?(.+?)\\s+(?:في|على|بال|on|in)\\s*(?:ال)?(?:${names})$`))
+      || t.match(new RegExp(`(?:${names})\\s+(?:ابحث|دور|search(?: for)?)\\s+(?:عن\\s+)?(.+)$`));
+    if (m1) {
+      const q = m1[1].trim();
+      return { label: `بحث في ${key === 'youtube' ? 'يوتيوب' : 'نتفلكس'}: ${q}`, run: (c) => c.search(key, q) };
+    }
   }
+  let m;
 
   if (has(t, ['اطفي', 'طفي', 'سكر التلفزيون', 'قفل التلفزيون', 'turn off', 'power off', 'switch off'])) {
     return { label: 'إطفاء التلفزيون', run: (c) => c.req('ssap://system/turnOff') };
