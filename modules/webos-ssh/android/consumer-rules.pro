@@ -1,0 +1,2 @@
+-keep class com.za7ef.webosdev.** { *; }
+-keep class go.** { *; }

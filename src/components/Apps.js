@@ -1,6 +1,7 @@
 // Developer apps installed on the TV (needs Developer Mode).
 import React, { useEffect, useState } from 'react';
-import { View, Image, ActivityIndicator, Alert, ActionSheetIOS } from 'react-native';
+import { View, Image, ActivityIndicator, Alert } from 'react-native';
+import { showSheet } from '../sheet';
 import { Ionicons } from '@expo/vector-icons';
 import { Txt, Btn, Card } from '../ui';
 import { th } from '../theme';
@@ -23,7 +24,7 @@ export default function Apps({ tv, refreshKey }) {
   };
   useEffect(() => { load(); }, [refreshKey]);
 
-  const act = (a) => ActionSheetIOS.showActionSheetWithOptions(
+  const act = (a) => showSheet(
     { title: a.title, message: `${a.id}${a.version ? '  ·  v' + a.version : ''}`, options: ['تشغيل', 'إغلاق', 'حذف التطبيق', 'إلغاء'], destructiveButtonIndex: 2, cancelButtonIndex: 3 },
     async (i) => {
       if (i === 3) return;

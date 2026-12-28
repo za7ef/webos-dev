@@ -54,7 +54,7 @@ jobs:
       - name: Test engine
         run: cd engine && go vet ./... && go test ./...
       - name: Build SSH engine (iOS)
-        run: bash engine/build.sh
+        run: bash engine/build.sh ios
       - name: Install
         run: npm install --no-audit --no-fund
       - name: Prebuild iOS project

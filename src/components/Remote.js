@@ -1,6 +1,7 @@
 // «الريموت»: LG SSAP over WebSocket. Works without Developer Mode; the first time the TV asks to accept the pairing.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Pressable, PanResponder, TextInput, ActionSheetIOS, Modal, ScrollView, Image, Alert, ActivityIndicator, StyleSheet, KeyboardAvoidingView } from 'react-native';
+import { View, Pressable, PanResponder, TextInput, Modal, ScrollView, Image, Alert, ActivityIndicator, StyleSheet, KeyboardAvoidingView } from 'react-native';
+import { showSheet } from '../sheet';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Txt, Btn, Card, Seg, tap } from '../ui';
 import { th } from '../theme';
@@ -79,7 +80,7 @@ export default function Remote({ tv: tv0, onPad }) {
     const r = await rc.req(tv, 'ssap://tv/getExternalInputList');
     const list = r.devices || [];
     if (!list.length) { flash('ما فيه مداخل.'); return; }
-    ActionSheetIOS.showActionSheetWithOptions(
+    showSheet(
       { title: 'غيّر المدخل', options: [...list.map((d) => d.label || d.id), 'إلغاء'], cancelButtonIndex: list.length },
       (i) => { if (i < list.length) req('ssap://tv/switchInput', { inputId: list[i].id }); });
   });
