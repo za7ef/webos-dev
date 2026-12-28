@@ -6,6 +6,7 @@ import { Txt, Btn, Card, Seg, tap } from '../ui';
 import { th } from '../theme';
 import { connectRemote, rc, errText, getTV, fetchMacSSH } from '../tv';
 import { remote } from '../../modules/webos-ssh/src';
+import Voice from './Voice';
 
 function Key({ icon, mci, label, onPress, onLongPress, style, color, size = 22, bg }) {
   return (
@@ -132,6 +133,8 @@ export default function Remote({ tv: tv0, onPad }) {
         <Key icon="settings-outline" label="الإعدادات" onPress={() => btn('MENU')} />
         <Key icon="apps" label="التطبيقات" onPress={openApps} />
       </View>
+
+      <Voice tv={tv} />
 
       <Seg value={mode} onChange={setMode} options={[['keys', 'أزرار'], ['pad', 'ماوس'], ['num', 'أرقام']]} />
 

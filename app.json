@@ -63,6 +63,13 @@
       "expo-secure-store",
       "expo-font",
       [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "نحتاج المايك عشان تعطي التلفزيون أوامر بصوتك.",
+          "speechRecognitionPermission": "نحوّل كلامك لنص عشان نفهم الأمر ونرسله للتلفزيون. يصير على جوالك إذا كانت اللغة مدعومة."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#07090F",
