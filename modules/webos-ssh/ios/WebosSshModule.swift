@@ -115,6 +115,14 @@ public class WebosSshModule: Module {
       return ok
     }.runOnQueue(ptrQ)
 
+    // Sync and cheap: only adds to the native accumulator; a Go ticker sends at a steady rate.
+    Function("ssapPtrAdd") { (id: String, dx: Double, dy: Double, sx: Double, sy: Double) in
+      WebosdevSsapPtrAdd(id, dx, dy, sx, sy)
+    }
+    Function("ssapPtrError") { (id: String) -> String in
+      return WebosdevSsapPtrError(id)
+    }
+
     AsyncFunction("ssapSendPin") { (id: String, pin: String) throws -> Bool in
       var err: NSError?
       let ok = WebosdevSsapSendPin(id, pin, &err)

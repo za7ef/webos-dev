@@ -384,3 +384,97 @@ func SsapConnected(id string) bool {
 	_, err := getSsap(id)
 	return err == nil
 }
+
+// ---- Smooth pointer: moves are added to an accumulator and a native ticker sends them. ----
+// JS used to await every send (bridge round trip + a "sending" gate), so moves queued up and went
+// out in bursts whenever the JS thread or Wi-Fi stalled. Now JS only adds numbers (sync, no
+// promise) and the ticker flushes at a steady rate off the JS thread.
+
+type ptrAcc struct {
+	mu             sync.Mutex
+	dx, dy, sx, sy float64
+	lastErr        string
+	running        bool
+}
+
+var ptrAccs = map[string]*ptrAcc{}
+var ptrAccMu sync.Mutex
+
+func accFor(id string) *ptrAcc {
+	ptrAccMu.Lock()
+	defer ptrAccMu.Unlock()
+	a := ptrAccs[id]
+	if a == nil {
+		a = &ptrAcc{}
+		ptrAccs[id] = a
+	}
+	if !a.running {
+		a.running = true
+		go a.loop(id)
+	}
+	return a
+}
+
+func (a *ptrAcc) loop(id string) {
+	t := time.NewTicker(8 * time.Millisecond)
+	defer t.Stop()
+	idle := 0
+	for range t.C {
+		a.mu.Lock()
+		dx, dy, sx, sy := int(a.dx), int(a.dy), int(a.sx), int(a.sy)
+		a.dx -= float64(dx)
+		a.dy -= float64(dy)
+		a.sx -= float64(sx)
+		a.sy -= float64(sy)
+		a.mu.Unlock()
+		if dx == 0 && dy == 0 && sx == 0 && sy == 0 {
+			// stop the ticker after ~3 s idle; the next move restarts it
+			if idle++; idle > 375 {
+				ptrAccMu.Lock()
+				a.running = false
+				ptrAccMu.Unlock()
+				return
+			}
+			continue
+		}
+		idle = 0
+		var err error
+		if dx != 0 || dy != 0 {
+			err = SsapPointer(id, fmt.Sprintf("type:move\ndx:%d\ndy:%d\ndown:0\n\n", dx, dy))
+		}
+		if err == nil && (sx != 0 || sy != 0) {
+			err = SsapPointer(id, fmt.Sprintf("type:scroll\ndx:%d\ndy:%d\n\n", sx, sy))
+		}
+		a.mu.Lock()
+		if err != nil {
+			a.lastErr = err.Error()
+		} else {
+			a.lastErr = ""
+		}
+		a.mu.Unlock()
+	}
+}
+
+// SsapPtrAdd queues a move (dx,dy) and scroll (sx,sy). Never blocks.
+func SsapPtrAdd(id string, dx, dy, sx, sy float64) {
+	a := accFor(id)
+	a.mu.Lock()
+	a.dx += dx
+	a.dy += dy
+	a.sx += sx
+	a.sy += sy
+	a.mu.Unlock()
+}
+
+// SsapPtrError returns the last send error ("" when fine).
+func SsapPtrError(id string) string {
+	ptrAccMu.Lock()
+	a := ptrAccs[id]
+	ptrAccMu.Unlock()
+	if a == nil {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastErr
+}

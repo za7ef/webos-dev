@@ -1,6 +1,7 @@
 package webosdev
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -68,6 +69,28 @@ func TestSsap(t *testing.T) {
 	}
 	if s := <-got; !strings.Contains(s, "UP") {
 		t.Fatal(s)
+	}
+	// many tiny moves coalesce into few messages carrying the full distance
+	for i := 0; i < 100; i++ {
+		SsapPtrAdd("tv", 0.5, -0.25, 0, 0)
+	}
+	sx, sy, n := 0, 0, 0
+	deadline := time.After(2 * time.Second)
+	for sx < 50 {
+		select {
+		case s := <-got:
+			var a, b int
+			fmt.Sscanf(strings.ReplaceAll(s, "\n", " "), "type:move dx:%d dy:%d", &a, &b)
+			sx += a
+			sy += b
+			n++
+		case <-deadline:
+			t.Fatal("moves lost", sx, sy, n)
+		}
+	}
+	t.Log("moves sent:", n, "total", sx, sy, "err", SsapPtrError("tv"))
+	if sx != 50 || sy != -25 || n > 20 {
+		t.Fatal(sx, sy, n)
 	}
 	SsapDisconnect("tv")
 	// blacklisted signature -> unsigned retry succeeds
