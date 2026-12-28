@@ -10,6 +10,7 @@ import { parse } from '../voice';
 
 export default function Voice({ tv }) {
   const [lang, setLang] = useState('ar-SA');
+  const [dictate, setDictate] = useState(false); // «إدخال صوتي»: speech goes straight into the TV's text field
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState('');
   const [did, setDid] = useState('');
@@ -49,6 +50,15 @@ export default function Voice({ tv }) {
 
   const act = async (said) => {
     if (!said) { setDid('ما سمعت شي.'); return; }
+    if (dictate) {
+      try {
+        await rc.req(tv, 'ssap://com.webos.service.ime/insertText', { text: said, replace: 0 });
+        await rc.req(tv, 'ssap://com.webos.service.ime/sendEnterKey');
+        setDid('✓ انكتب في خانة البحث على التلفزيون وانضغط Enter');
+        tap('medium');
+      } catch (e) { setDid(`✗ ${errText(e)}`); }
+      return;
+    }
     const cmd = parse(said, await loadApps());
     try {
       if (cmd) { await cmd.run(ctx); setDid(`✓ ${cmd.label}`); tap('medium'); return; }
@@ -100,12 +110,22 @@ export default function Voice({ tv }) {
         </Pressable>
         <View style={{ flex: 1, gap: 4 }}>
           <Txt style={{ fontWeight: '700' }}>{listening ? 'أسمعك… اترك الزر لما تخلص' : 'اضغط مطوّل وتكلم'}</Txt>
-          <Txt sub style={{ fontSize: 13 }}>مثال: «ارفع الصوت»، «افتح يوتيوب»، «ابحث عن ناروتو في يوتيوب»</Txt>
+          <Txt sub style={{ fontSize: 13 }}>{dictate
+            ? 'افتح خانة البحث في التطبيق على التلفزيون، وكلامك ينكتب فيها مباشرة.'
+            : 'مثال: «ارفع الصوت»، «افتح يوتيوب»، «ابحث عن ناروتو في يوتيوب»'}</Txt>
         </View>
         <Pressable onPress={() => { tap(); setLang(lang === 'ar-SA' ? 'en-US' : 'ar-SA'); }}
           style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: th.bg2 }}>
           <Txt style={{ fontWeight: '700' }}>{lang === 'ar-SA' ? 'ع' : 'EN'}</Txt>
         </Pressable>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {[[false, 'أوامر'], [true, 'إدخال صوتي']].map(([v, l]) => (
+          <Pressable key={l} onPress={() => { tap(); setDictate(v); setDid(''); }}
+            style={{ flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 10, backgroundColor: dictate === v ? th.card2 : th.bg2, borderWidth: dictate === v ? 1 : 0, borderColor: th.accent }}>
+            <Txt style={{ fontWeight: dictate === v ? '700' : '400' }}>{l}</Txt>
+          </Pressable>
+        ))}
       </View>
       {heard ? <Txt selectable>«{heard}»</Txt> : null}
       {did ? <Txt selectable style={{ color: did.startsWith('✗') ? '#FCA5A5' : '#86EFAC' }}>{did}</Txt> : null}
