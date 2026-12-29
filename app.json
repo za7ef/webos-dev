@@ -2,7 +2,7 @@
   "expo": {
     "name": "webOS Dev",
     "slug": "webos-dev",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "webosdev",
@@ -10,7 +10,7 @@
     "backgroundColor": "#07090F",
     "ios": {
       "bundleIdentifier": "com.za7ef.webosdev",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "supportsTablet": true,
       "icon": "./assets/icon.png",
       "infoPlist": {
@@ -84,7 +84,7 @@
     },
     "android": {
       "package": "io.github.za7ef.webosdev",
-      "versionCode": 5,
+      "versionCode": 6,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#07090F"
