@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, ScrollView, Pressable, ActionSheetIOS, Alert } from 'react-native';
+import { View, ScrollView, Pressable, Alert } from 'react-native';
+import { showSheet } from '../../sheet';
 import { useLocalSearchParams, useRouter, useFocusEffect, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Header, Seg, useTopPad, tap } from '../../ui';
@@ -26,7 +27,7 @@ export default function TVScreen() {
   }, [tab, navigation]);
   useFocusEffect(useCallback(() => { getTV(String(id)).then(setTv); }, [id]));
 
-  const menu = () => ActionSheetIOS.showActionSheetWithOptions(
+  const menu = () => showSheet(
     { options: ['تعديل التلفزيون', 'حذف التلفزيون', 'إلغاء'], destructiveButtonIndex: 1, cancelButtonIndex: 2 },
     (i) => {
       if (i === 0) router.push(`/add?id=${tv.id}`);

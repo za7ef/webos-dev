@@ -229,7 +229,9 @@ export async function connectRemote(tv, onPrompt, pairingType = 'PROMPT') {
 // Netflix: DIAL-style contentId "m=<url>&source_type=4" (community recipe, not official).
 export const SEARCH_APPS = {
   youtube: { name: 'يوتيوب', match: /youtube/i, fallbackId: 'youtube.leanback.v4',
-    payload: (id, q) => ({ id, params: { contentTarget: `https://www.youtube.com/tv#/search?q=${encodeURIComponent(q)}` } }) },
+    // The leanback app reads q (and v/list/t) from the query string of youtube.com/tv, not a #/search route.
+    // contentId and params.contentTarget are two firmware generations of the same field: send both.
+    payload: (id, q) => { const u = `https://www.youtube.com/tv?q=${encodeURIComponent(q)}`; return { id, contentId: u, params: { contentTarget: u } }; } },
   netflix: { name: 'نتفلكس', match: /netflix/i, fallbackId: 'netflix',
     payload: (id, q) => ({ id, contentId: `m=${encodeURIComponent(`https://www.netflix.com/search?q=${encodeURIComponent(q)}`)}&source_type=4` }) },
 };

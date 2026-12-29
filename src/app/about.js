@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Header, Txt, Card, useTopPad, tap } from '../ui';
 import { th } from '../theme';
+import { checkForUpdate } from '../components/UpdatePrompt';
 import { APP_NAME, APP_VERSION, APP_BUILD, REPO, DEV_URL } from '../config';
 
 function Row({ icon, label, onPress, ltr }) {
@@ -26,9 +27,10 @@ export default function About() {
           <Image source={require('../../assets/icon.png')} style={{ width: 88, height: 88, borderRadius: 20 }} />
           <Txt bold size={22}>{APP_NAME}</Txt>
           <Txt sub style={{ writingDirection: 'ltr' }}>{`Version ${APP_VERSION} (Build ${APP_BUILD})`}</Txt>
-          <Txt sub center size={13} style={{ lineHeight: 20 }}>ريموت لتلفزيونات LG، وتثبيت تطبيقات .ipk وإدارتها عن طريق Developer Mode، من الآيفون.</Txt>
+          <Txt sub center size={13} style={{ lineHeight: 20 }}>ريموت لتلفزيونات LG، وتثبيت تطبيقات .ipk وإدارتها عن طريق Developer Mode، من جوالك.</Txt>
         </View>
         <Card style={{ paddingVertical: 2 }}>
+          <Row icon="cloud-download-outline" label="تحقق من التحديثات" onPress={checkForUpdate} />
           <Row icon="document-text-outline" label="سياسة الاستخدام" onPress={() => router.push('/legal/terms')} />
           <Row icon="shield-checkmark-outline" label="سياسة الخصوصية" onPress={() => router.push('/legal/privacy')} />
           <Row icon="logo-github" label="المطوّر: github.com/za7ef" ltr onPress={() => Linking.openURL(DEV_URL)} />

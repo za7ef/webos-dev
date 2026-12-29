@@ -1,0 +1,37 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.webosssh'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.webosssh"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+    consumerProguardFiles "consumer-rules.pro"
+  }
+}
+
+// engine/build.sh android (gomobile) writes libs/webosdev.aar. Library modules can't take a local
+// .aar directly, so expose it as a tiny local Maven repo (same trick as Sahra's engine).
+def engineAar = file('libs/webosdev.aar')
+def repoDir = file("${buildDir}/engine-repo")
+def artifactDir = new File(repoDir, 'com/za7ef/webosdev-engine/1.0.0')
+if (engineAar.exists()) {
+  artifactDir.mkdirs()
+  ant.copy(file: engineAar, tofile: new File(artifactDir, 'webosdev-engine-1.0.0.aar'), overwrite: true)
+  new File(artifactDir, 'webosdev-engine-1.0.0.pom').text = '''<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+<groupId>com.za7ef</groupId><artifactId>webosdev-engine</artifactId><version>1.0.0</version><packaging>aar</packaging></project>
+'''
+}
+rootProject.allprojects { p ->
+  p.repositories { maven { url repoDir.toURI() } }
+}
+
+dependencies {
+  implementation 'com.za7ef:webosdev-engine:1.0.0'
+}

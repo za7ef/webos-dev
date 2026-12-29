@@ -1,6 +1,7 @@
 // «الريموت»: LG SSAP over WebSocket. Works without Developer Mode; the first time the TV asks to accept the pairing.
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Pressable, PanResponder, TextInput, ActionSheetIOS, Modal, ScrollView, Image, Alert, ActivityIndicator, StyleSheet, KeyboardAvoidingView } from 'react-native';
+import { View, Animated, Platform, Pressable, PanResponder, TextInput, Modal, ScrollView, Image, Alert, ActivityIndicator, StyleSheet, KeyboardAvoidingView } from 'react-native';
+import { showSheet } from '../sheet';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Txt, Btn, Card, Seg, tap } from '../ui';
 import { th } from '../theme';
@@ -79,7 +80,7 @@ export default function Remote({ tv: tv0, onPad }) {
     const r = await rc.req(tv, 'ssap://tv/getExternalInputList');
     const list = r.devices || [];
     if (!list.length) { flash('ما فيه مداخل.'); return; }
-    ActionSheetIOS.showActionSheetWithOptions(
+    showSheet(
       { title: 'غيّر المدخل', options: [...list.map((d) => d.label || d.id), 'إلغاء'], cancelButtonIndex: list.length },
       (i) => { if (i < list.length) req('ssap://tv/switchInput', { inputId: list[i].id }); });
   });
@@ -254,15 +255,60 @@ function TouchPad({ tv, onError }) {
   })).current;
   return (
     <View>
-      <View {...pan.panHandlers} style={styles.pad}>
-        <MaterialCommunityIcons name="gesture-tap" size={34} color={th.dim} />
-        <Txt dim size={13} center style={{ marginTop: 8 }}>حرّك إصبع للماوس، اضغط ضغطة للنقر، وإصبعين للتمرير</Txt>
+      {/* Mouse area and scroll strip are siblings so each owns its touches (no capture fight). */}
+      <View style={[styles.pad, { padding: 0 }]}>
+        <View {...pan.panHandlers} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', padding: 20, paddingLeft: STRIP_W + 20 }]}>
+          <MaterialCommunityIcons name="gesture-tap" size={34} color={th.dim} />
+          <Txt dim size={13} center style={{ marginTop: 8 }}>حرّك إصبع للماوس، اضغط ضغطة للنقر، وإصبعين للتمرير. الشريط الجانبي للتمرير.</Txt>
+        </View>
+        <ScrollStrip tv={tv} />
       </View>
       <View style={[styles.row, { marginTop: 10 }]}>
         <Key icon="arrow-undo" label="رجوع" onPress={() => rc.button(tv, 'BACK').catch(onError)} />
         <Key icon="home" label="الرئيسية" onPress={() => rc.button(tv, 'HOME').catch(onError)} />
         <Key mci="cursor-default-click" label="نقر" onPress={() => rc.click(tv).catch(onError)} />
       </View>
+    </View>
+  );
+}
+
+// Vertical scroll strip on the left side of the pad: one finger up/down scrolls the TV page.
+// Same native accumulator as the pad (smooth, off the JS thread). Kept off the very edge on Android
+// so it doesn't fight the system back gesture.
+const STRIP_W = 44;
+const STRIP_INSET = Platform.OS === 'android' ? 18 : 6;
+function ScrollStrip({ tv }) {
+  const h = useRef(300);
+  const y = useRef(new Animated.Value(0)).current;
+  const pos = useRef({ last: 0, travel: 0, base: 0 });
+  const active = useRef(new Animated.Value(0)).current;
+  const pan = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
+    onPanResponderGrant: () => { pos.current.last = 0; pos.current.travel = 0; tap(); Animated.timing(active, { toValue: 1, duration: 120, useNativeDriver: true }).start(); },
+    onPanResponderMove: (e, g) => {
+      const p = pos.current;
+      const d = g.dy - p.last; p.last = g.dy;
+      remote.ptrAdd(tv.id, 0, 0, 0, d * 0.6);
+      // handle follows the finger and wraps, like a wheel
+      const range = Math.max(40, h.current - 60);
+      p.base = (((p.base + d) % range) + range) % range;
+      y.setValue(p.base);
+      p.travel += Math.abs(d);
+      if (p.travel > 36) { p.travel = 0; tap(); }
+    },
+    onPanResponderRelease: () => Animated.timing(active, { toValue: 0, duration: 200, useNativeDriver: true }).start(),
+    onPanResponderTerminate: () => Animated.timing(active, { toValue: 0, duration: 200, useNativeDriver: true }).start(),
+  })).current;
+  return (
+    <View {...pan.panHandlers} onLayout={(e) => { h.current = e.nativeEvent.layout.height; }}
+      style={{ position: 'absolute', left: STRIP_INSET, top: 10, bottom: 10, width: STRIP_W, borderRadius: STRIP_W / 2, backgroundColor: th.bg2, borderWidth: StyleSheet.hairlineWidth, borderColor: th.line, alignItems: 'center', overflow: 'hidden' }}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: th.accent, opacity: active.interpolate({ inputRange: [0, 1], outputRange: [0, 0.12] }) }]} />
+      <Ionicons name="chevron-up" size={14} color={th.dim} style={{ marginTop: 6 }} />
+      <Animated.View style={{ position: 'absolute', top: 24, width: 6, height: 36, borderRadius: 3, backgroundColor: th.sub, opacity: 0.7, transform: [{ translateY: y }] }} />
+      <Ionicons name="chevron-down" size={14} color={th.dim} style={{ position: 'absolute', bottom: 6 }} />
     </View>
   );
 }

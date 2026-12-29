@@ -4,6 +4,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import UpdatePrompt from '../components/UpdatePrompt';
+import { SheetHost } from '../sheet';
 import { th } from '../theme';
 
 export default function Layout() {
@@ -14,6 +15,7 @@ export default function Layout() {
         <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: th.bg }, animation: 'slide_from_left' }} />
         <UpdatePrompt />
+        <SheetHost />
       </View>
     </SafeAreaProvider>
   );
