@@ -37,6 +37,8 @@ export const remote = {
   sendPin: (id, pin) => need().ssapSendPin(id, String(pin).trim()),
   request: async (id, uri, payload = {}, timeoutSec = 10) => JSON.parse((await need().ssapRequest(id, uri, JSON.stringify(payload), timeoutSec)) || '{}'),
   pointer: (id, msg) => need().ssapPointer(id, msg),
+  pointerFire: (id, msg) => need().ssapPointerFire(id, msg),
+  pointerTakeError: () => need().ssapPointerTakeError(),
   ptrAdd: (id, dx, dy, sx, sy) => need().ssapPtrAdd(id, dx, dy, sx, sy),
   ptrError: (id) => need().ssapPtrError(id),
   disconnect: (id) => (mod ? mod.ssapDisconnect(id) : Promise.resolve()),

@@ -16,6 +16,15 @@ private func bg<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
   return try body()
 }
 
+// iOS pointer path: fire-and-forget. JS used to await each move's promise, and on iOS that promise
+// resolves through the main thread; while touches are being handled (120 Hz on ProMotion) the resolve
+// can lag, the JS "sending" gate stays closed, and moves go out in a burst: the periodic hitch.
+// Now JS hands the message over and returns at once; the serial queue keeps order. If the queue is
+// already 3 deep (Wi-Fi stall), the call returns false and JS keeps adding up the move instead.
+private var ptrPending = 0
+private var ptrLastErr = ""
+private let ptrLock = NSLock()
+
 public class WebosSshModule: Module {
   public func definition() -> ModuleDefinition {
     Name("WebosSsh")
@@ -114,6 +123,26 @@ public class WebosSshModule: Module {
       if let err = err { throw err }
       return ok
     }.runOnQueue(ptrQ)
+
+    Function("ssapPointerFire") { (id: String, msg: String) -> Bool in
+      ptrLock.lock()
+      if ptrPending >= 3 { ptrLock.unlock(); return false }
+      ptrPending += 1
+      ptrLock.unlock()
+      ptrQ.async {
+        var err: NSError?
+        _ = WebosdevSsapPointer(id, msg, &err)
+        ptrLock.lock()
+        ptrPending -= 1
+        if let err = err { ptrLastErr = err.localizedDescription }
+        ptrLock.unlock()
+      }
+      return true
+    }
+    Function("ssapPointerTakeError") { () -> String in
+      ptrLock.lock(); defer { ptrLock.unlock() }
+      let e = ptrLastErr; ptrLastErr = ""; return e
+    }
 
     // Sync and cheap: only adds to the native accumulator; a Go ticker sends at a steady rate.
     Function("ssapPtrAdd") { (id: String, dx: Double, dy: Double, sx: Double, sy: Double) in

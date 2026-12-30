@@ -218,6 +218,8 @@ export default function Remote({ tv: tv0, onPad }) {
   );
 }
 
+const IOS = Platform.OS === 'ios';
+
 // Touchpad: one finger moves the pointer, a tap clicks, two fingers scroll. Moves are batched every ~16 ms.
 function TouchPad({ tv, onError }) {
   const acc = useRef({ dx: 0, dy: 0, sx: 0, sy: 0 });
@@ -229,6 +231,13 @@ function TouchPad({ tv, onError }) {
       const a = acc.current;
       const dx = Math.round(a.dx), dy = Math.round(a.dy), sy = Math.round(a.sy), sx = Math.round(a.sx);
       if (!dx && !dy && !sy && !sx) return;
+      if (IOS) {
+        // iOS only: hand off without awaiting (see WebosSshModule.swift). Same batching and speed as before.
+        if (dx || dy) { if (!remote.pointerFire(tv.id, `type:move\ndx:${dx}\ndy:${dy}\ndown:0\n\n`)) return; a.dx -= dx; a.dy -= dy; }
+        if (sx || sy) { if (remote.pointerFire(tv.id, `type:scroll\ndx:${sx}\ndy:${sy}\n\n`)) { a.sx -= sx; a.sy -= sy; } }
+        const e = remote.pointerTakeError(); if (e) onError(new Error(e));
+        return;
+      }
       a.dx -= dx; a.dy -= dy; a.sx -= sx; a.sy -= sy;
       sending.current = true;
       try {
