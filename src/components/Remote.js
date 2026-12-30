@@ -218,14 +218,24 @@ export default function Remote({ tv: tv0, onPad }) {
   );
 }
 
-// Touchpad: one finger moves the pointer, a tap clicks, two fingers scroll.
-// Touch moves only add numbers to a native accumulator (sync call, no promise, no React state);
-// the engine sends them on its own steady ticker, so the JS thread never waits on the network.
+// Touchpad: one finger moves the pointer, a tap clicks, two fingers scroll. Moves are batched every ~16 ms.
 function TouchPad({ tv, onError }) {
+  const acc = useRef({ dx: 0, dy: 0, sx: 0, sy: 0 });
   const last = useRef({ x: 0, y: 0, moved: 0, t: 0, two: false });
+  const sending = useRef(false);
   useEffect(() => {
-    // Errors are rare: check them slowly instead of on every move.
-    const iv = setInterval(() => { const e = remote.ptrError(tv.id); if (e) onError(new Error(e)); }, 1500);
+    const iv = setInterval(async () => {
+      if (sending.current) return;
+      const a = acc.current;
+      const dx = Math.round(a.dx), dy = Math.round(a.dy), sy = Math.round(a.sy), sx = Math.round(a.sx);
+      if (!dx && !dy && !sy && !sx) return;
+      a.dx -= dx; a.dy -= dy; a.sx -= sx; a.sy -= sy;
+      sending.current = true;
+      try {
+        if (dx || dy) await rc.move(tv, dx, dy, false);
+        if (sx || sy) await rc.scroll(tv, sx, sy);
+      } catch (e) { onError(e); } finally { sending.current = false; }
+    }, 16);
     return () => clearInterval(iv);
   }, []);
   const pan = useRef(PanResponder.create({
@@ -240,13 +250,8 @@ function TouchPad({ tv, onError }) {
       const l = last.current;
       const ddx = g.dx - l.x, ddy = g.dy - l.y;
       l.x = g.dx; l.y = g.dy; l.moved += Math.abs(ddx) + Math.abs(ddy);
-      if (g.numberActiveTouches >= 2) { l.two = true; remote.ptrAdd(tv.id, 0, 0, ddx / 4, ddy / 4); }
-      else {
-        // light acceleration: fast swipes travel further, slow moves stay precise
-        const v = Math.min(Math.hypot(g.vx, g.vy), 3);
-        const k = 1.4 + v * 0.5;
-        remote.ptrAdd(tv.id, ddx * k, ddy * k, 0, 0);
-      }
+      if (g.numberActiveTouches >= 2) { l.two = true; acc.current.sy += ddy / 4; acc.current.sx += ddx / 4; }
+      else { acc.current.dx += ddx * 1.6; acc.current.dy += ddy * 1.6; }
     },
     onPanResponderRelease: () => {
       const l = last.current;
